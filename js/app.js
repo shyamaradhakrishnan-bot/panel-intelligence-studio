@@ -317,7 +317,7 @@ function paraphrase(text,dim){
 /* ---- relay health check ---- */
 const API_BASE = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
   ? "http://localhost:3001"
-  : "https://panel-intelligence-studio.onrender.com";
+  : "https://panel-studio-api.azurewebsites.net";
 let relayOk=null;
 let whisperAvailable=false;
 let ragIndexChunks=0;
