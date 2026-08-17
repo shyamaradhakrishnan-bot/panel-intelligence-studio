@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel Intelligence Studio</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<div class="app">
+  <div class="bar">
+    <div class="logo">Panel Intelligence Studio<small>Live executive synthesis</small></div>
+    <div class="q" id="frame">How does the agentic operating model take shape while the future is still being decided?</div>
+    <div class="pills">
+      <span class="pill" id="pSrc"><span class="dot"></span><span id="lSrc">No source</span></span>
+      <span class="pill" id="pState"><span class="dot"></span><span id="lState">Opening</span></span>
+    </div>
+  </div>
+
+  <div class="progress-bar" id="progressBar">
+    <div class="progress-info"><span id="progLabel">Interpreting transcript…</span><span id="progPct">0%</span></div>
+    <div class="progress-track"><div class="progress-fill" id="progFill" style="width:0%"></div></div>
+  </div>
+
+  <div class="pipeline-strip" id="pipelineStrip">
+    <div class="pipe-stage" data-stage="ingest"><span class="pipe-dot"></span>Ingest</div>
+    <div class="pipe-sep"></div>
+    <div class="pipe-stage" data-stage="classify"><span class="pipe-dot"></span>Classify</div>
+    <div class="pipe-sep"></div>
+    <div class="pipe-stage" data-stage="interpret"><span class="pipe-dot"></span>Interpret</div>
+    <div class="pipe-sep"></div>
+    <div class="pipe-stage" data-stage="synthesize"><span class="pipe-dot"></span>Synthesize</div>
+    <div class="pipe-sep"></div>
+    <div class="pipe-stage" data-stage="validate"><span class="pipe-dot"></span>Validate</div>
+  </div>
+
+  <nav id="nav"></nav>
+  <main id="main"></main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

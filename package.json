@@ -1,0 +1,10 @@
+{
+  "name": "panel-intelligence-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Live executive-synthesis tool for PwC Guidewire Connections 2026 — HTML, CSS, vanilla JS, no build step.",
+  "scripts": {
+    "start": "npx --yes serve .",
+    "serve": "python3 -m http.server 8000"
+  }
+}

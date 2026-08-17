@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: panel-intelligence-studio
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node index.js
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_BASE_URL
+        sync: false
+      - key: ANTHROPIC_MODEL
+        value: bedrock.anthropic.claude-sonnet-4-6
+      - key: ALLOWED_ORIGIN
+        value: "*"
+      - key: PORT
+        value: 3001

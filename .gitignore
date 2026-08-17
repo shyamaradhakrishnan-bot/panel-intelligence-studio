@@ -1,0 +1,18 @@
+# OS
+.DS_Store
+Thumbs.db
+# Editors
+*.swp
+# Node
+node_modules/
+npm-debug.log*
+# Python
+__pycache__/
+*.pyc
+# Secrets
+.env
+server/.env
+# Test files
+*.wav
+# Traces
+server-python/traces/
