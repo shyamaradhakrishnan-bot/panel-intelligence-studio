@@ -315,9 +315,7 @@ function paraphrase(text,dim){
 }
 
 /* ---- relay health check ---- */
-const API_BASE = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
-  ? "http://localhost:3001"
-  : "https://panel-studio-api.azurewebsites.net";
+const API_BASE = "http://localhost:3001";
 let relayOk=null;
 let whisperAvailable=false;
 let ragIndexChunks=0;
@@ -341,7 +339,8 @@ function renderRelayBanner(){
   if(relayOk===false){
     if(!b){b=document.createElement("div");b.id="relayBanner";b.className="relay-banner";
       document.body.insertBefore(b,document.body.firstChild);}
-    b.innerHTML='⚠ Relay server unreachable at '+API_BASE+' — Claude analysis will fall back to rules. <button id="retryRelay">Retry</button>';
+    b.innerHTML='Running in standalone mode — using built-in rules engine. <button id="retryRelay">Connect server</button>';
+    b.style.background="#F0F4F8";b.style.color="#3D4F5F";b.style.borderBottom="1px solid #E6EBF1";
     const rb=document.getElementById("retryRelay");if(rb)rb.onclick=checkRelay;
   }else if(b){b.remove();}
 }
