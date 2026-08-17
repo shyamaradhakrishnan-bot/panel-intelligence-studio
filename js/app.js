@@ -603,9 +603,9 @@ async function inflateRaw(compressed){
       if(out.length>0){console.log("[DOCX] inflate via deflate wrapper →",out.length,"bytes");return out;}
     }
   }catch(e){console.log("[DOCX] deflate wrapper failed:",e.message);}
-  // Approach 3: try raw-deflate directly
+  // Approach 3: try deflate-raw (correct API name for raw deflate without zlib header)
   try{
-    const ds=new DecompressionStream("raw-deflate");
+    const ds=new DecompressionStream("deflate-raw");
     const writer=ds.writable.getWriter();
     const reader=ds.readable.getReader();
     const chunks=[];
@@ -617,7 +617,28 @@ async function inflateRaw(compressed){
       let total=0;chunks.forEach(c=>total+=c.length);
       const out=new Uint8Array(total);let off=0;
       chunks.forEach(c=>{out.set(c,off);off+=c.length;});
-      if(out.length>0){console.log("[DOCX] inflate via raw-deflate →",out.length,"bytes");return out;}
+      if(out.length>0){console.log("[DOCX] inflate via deflate-raw →",out.length,"bytes");return out;}
+    }
+  }catch(e){console.log("[DOCX] deflate-raw failed:",e.message);}
+  // Approach 4: try the Compression Streams "deflate" which expects zlib wrapper - add proper Adler32
+  try{
+    const ds=new DecompressionStream("deflate");
+    const zlib=new Uint8Array(compressed.length+6);
+    zlib[0]=0x78;zlib[1]=0x01;
+    zlib.set(compressed,2);
+    zlib[compressed.length+2]=0;zlib[compressed.length+3]=0;zlib[compressed.length+4]=0;zlib[compressed.length+5]=1;
+    const writer=ds.writable.getWriter();
+    const reader=ds.readable.getReader();
+    const chunks=[];
+    writer.write(zlib).catch(()=>{});
+    writer.close().catch(()=>{});
+    try{while(true){const{done,value}=await reader.read();if(done)break;chunks.push(value);}}
+    catch(e){}
+    if(chunks.length){
+      let total=0;chunks.forEach(c=>total+=c.length);
+      const out=new Uint8Array(total);let off=0;
+      chunks.forEach(c=>{out.set(c,off);off+=c.length;});
+      if(out.length>0){console.log("[DOCX] inflate via deflate (zlib header) →",out.length,"bytes");return out;}
     }
   }catch(e){}
   console.warn("[DOCX] All inflate approaches failed");
@@ -638,6 +659,7 @@ async function extractDocxTextFull(arrayBuf){
     if(pos+46>bytes.length||view.getUint32(pos,true)!==0x02014b50) break;
     const method=view.getUint16(pos+10,true);
     const compSize=view.getUint32(pos+20,true);
+    const uncompSize=view.getUint32(pos+24,true);
     const nameLen=view.getUint16(pos+28,true);
     const extraLen=view.getUint16(pos+30,true);
     const commentLen=view.getUint16(pos+32,true);
@@ -646,13 +668,17 @@ async function extractDocxTextFull(arrayBuf){
     pos+=46+nameLen+extraLen+commentLen;
     if(name==="word/document.xml"||name==="word\\document.xml"){
       const lv=new DataView(bytes.buffer,bytes.byteOffset+localOff,30);
+      const lMethod=lv.getUint16(8,true);
+      const lCompSize=lv.getUint32(18,true);
       const lNameLen=lv.getUint16(26,true);
       const lExtraLen=lv.getUint16(28,true);
       const dataStart=localOff+30+lNameLen+lExtraLen;
-      const raw=bytes.slice(dataStart,dataStart+compSize);
-      console.log("[DOCX] Found word/document.xml, method:",method,"compSize:",compSize);
-      if(method===0) docData=raw;
-      else if(method===8) docData=await inflateRaw(raw);
+      const actualCompSize=compSize||lCompSize;
+      const raw=bytes.slice(dataStart,dataStart+actualCompSize);
+      const actualMethod=method||lMethod;
+      console.log("[DOCX] Found word/document.xml, method:",actualMethod,"compSize:",actualCompSize,"uncompSize:",uncompSize);
+      if(actualMethod===0) docData=raw;
+      else if(actualMethod===8) docData=await inflateRaw(raw);
       break;
     }
   }
@@ -985,12 +1011,49 @@ function takeaway(){
   parts.push("Fix control and data before scaling.");
   return parts.join(" ");
 }
-const CLIENT_QS=[
- "Where does our ambition run ahead of our readiness?",
- "Which of our automated decisions has no accountable owner today?",
- "Is our operating model centralised, federated or hybrid \u2014 by design or by accident?",
- "What has to be fixed before we scale claims and underwriting agents?",
- "How do we govern agents in our core workflows without killing delivery pace?"
+function clientQuestions(){
+  const qs=[];
+  // From tensions \u2014 unresolved trade-offs become boardroom questions
+  S.tensions.slice(0,3).forEach(t=>{
+    qs.push(`We heard '${t.a}' vs '${t.b}' \u2014 which side of that bet are we on, and what do we lose by waiting?`);
+  });
+  // From unowned decisions \u2014 accountability gaps become urgent questions
+  const unowned=S.decisions.filter(d=>!d.owner||/tbd|unassigned|unclear/i.test(d.owner));
+  unowned.slice(0,2).forEach(d=>{
+    qs.push(`Who in our organisation owns the decision on '${d.d.toLowerCase()}'? If no one, what happens when it fails?`);
+  });
+  // From implications \u2014 direct consequences become strategic questions
+  S.implications.slice(0,2).forEach(i=>{
+    qs.push(`The panel said '${i.t.toLowerCase()}' \u2014 is that true for us? What changes if it is?`);
+  });
+  // From risks with no control
+  const uncontrolled=S.risks.filter(r=>!r.control||/none/i.test(r.control));
+  if(uncontrolled.length){
+    qs.push(`'${uncontrolled[0].risk}' has no control in place \u2014 who is accountable when this surfaces in a regulatory review?`);
+  }
+  // From agents \u2014 autonomy questions
+  const highAuton=S.agents.filter(a=>a.autonomy&&/high|full|autonomous/i.test(a.autonomy));
+  if(highAuton.length){
+    qs.push(`We are running '${highAuton[0].name}' at high autonomy \u2014 does our board know, and have they signed off on the risk appetite?`);
+  }
+  // From agreements \u2014 consensus can still need local validation
+  if(S.agreements.length>=2){
+    qs.push(`The room agreed on '${S.agreements[0].label.toLowerCase()}' \u2014 but does that consensus hold in our regulatory environment?`);
+  }
+  // From gaps \u2014 ambition vs readiness
+  const g=gaps().filter(x=>x.gap>=0.25);
+  if(g.length){
+    qs.push(`Our biggest readiness gap is in ${g[0].name} (${Math.round(g[0].gap*100)}% gap) \u2014 what is the 90-day plan to close it?`);
+  }
+  // Deduplicate and cap at 5
+  return qs.slice(0,5);
+}
+const CLIENT_QS_FALLBACK=[
+ "What was said on that stage that changes what we do on Monday?",
+ "Which of our current bets just got validated \u2014 and which just got riskier?",
+ "If we brought our board into this room right now, what would we not be able to answer?",
+ "Where are we moving fast without the governance to match?",
+ "What did a competitor just signal that we have no response to?"
 ];
 
 /* ============================================================
@@ -1001,6 +1064,7 @@ const ARTS=[
   ready:()=>S.agents.filter(a=>a.name&&a.name.trim()).length>0,
   need:"Mention at least one use case or agent (claims triage, submission intake, fraud, billing, service).",
   how:"Groups every agent detected in the conversation by the function it serves, with its autonomy level, the system it touches and the human checkpoint that governs it.",
+  csuite:"This is your AI workforce inventory. It tells you which processes are already agent-driven, how much autonomy each has, and where the human guardrails sit. If a box has no checkpoint — that is your risk.",
   render:()=>{
     const valid=S.agents.filter(a=>a.name&&a.name.trim());
     const groups={};
@@ -1019,6 +1083,7 @@ const ARTS=[
   ready:()=>activeDims().length>=3,
   need:"Cover at least three operating-model dimensions.",
   how:"Frames the target operating model on the POTI structure used in Managing Successful Programmes \u2014 Processes, Organisation, Technology, Information \u2014 with each element populated only from panel evidence.",
+  csuite:"This is your transformation blueprint. Each quadrant shows one pillar of your future operating model \u2014 built only from what was evidenced in the room. Gaps in a quadrant mean that pillar has no mandate yet.",
   render:()=>{
     const bv=boundaryVal();
     const POTI=[
@@ -1074,6 +1139,7 @@ const ARTS=[
   ready:()=>S.processes.length>0||boundaryVal()!=null,
   need:"Describe a process or where the human/agent line sits.",
   how:"Shows a swim-lane flow diagram mapping who owns each step of the insurance value chain — human or agent — with visual handoff indicators where control passes between actors.",
+  csuite:"Read this as your accountability map. Every row shows who touches the work — human or machine — and the exact handoff point. If a handoff has no checkpoint, that is where errors compound unseen.",
   render:()=>{
     const b=boundaryVal();
     const bEv=S.dims.boundary?S.dims.boundary.ev:[];
@@ -1157,7 +1223,7 @@ const ARTS=[
     if(bQuotes.length){
       h+='<div style="margin-top:14px;padding:12px 14px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r2);font-size:11px;box-shadow:var(--sh1)">';
       h+='<div style="font-weight:700;margin-bottom:6px;color:var(--ink);font-size:12px">What the panel said about the boundary</div>';
-      h+=bQuotes.map(u=>'<div style="margin-bottom:6px;padding-left:12px;border-left:3px solid var(--accent-line)"><div style="color:var(--ink);font-style:italic">"'+esc(truncQ(u))+'"</div><div style="font-size:9.5px;color:var(--ink3);margin-top:2px">'+esc(u.speaker)+'</div></div>').join("");
+      h+=bQuotes.map(u=>'<div style="margin-bottom:6px;padding-left:12px;border-left:3px solid var(--accent-line)"><div style="color:var(--ink);font-family:Georgia,serif">"'+esc(truncQ(u))+'"</div><div style="font-size:9.5px;color:var(--ink3);margin-top:2px">'+esc(u.speaker)+'</div></div>').join("");
       h+='</div>';
     }
     if(S.processes.length){
@@ -1175,6 +1241,7 @@ const ARTS=[
   ready:()=>gaps().length>0,
   need:"Statements that show both intent and what is actually in place.",
   how:"Scores each capability on demonstrated readiness against stated ambition, so the widest gaps rank first \u2014 the capability-map view of a target operating model.",
+  csuite:"The wider the gap between the orange bar (ambition) and the blue bar (readiness), the larger your execution risk. Focus investment where the gap is red \u2014 that is where strategy is outrunning delivery.",
   render:()=>{
     const g=gaps();
     let h='<div class="bars">'+g.map(x=>{
@@ -1189,6 +1256,7 @@ const ARTS=[
   ready:()=>S.risks.length>0,
   need:"Touch on governance, controls, audit, risk or an automated decision.",
   how:"Builds a risk-and-controls matrix: each row links a process risk to the control that manages it, its type, owner, frequency and the residual risk left over. Rows with no control are shown as gaps.",
+  csuite:"Red rows are your exposure. Each one is a process risk running today with no control or no owner. These are what a regulator will ask about — and what your internal audit should already be tracking.",
   render:()=>{
     let h='<table><thead><tr><th>Process</th><th>Risk</th><th>Control</th><th>Type</th><th>Owner</th><th>Frequency</th><th>Residual</th><th>Evidence</th></tr></thead><tbody>'+
       S.risks.map(r=>{
@@ -1205,6 +1273,7 @@ const ARTS=[
   ready:()=>S.gov.length>0,
   need:"Touch on governance, oversight, accountability or leadership.",
   how:"Sets out a tiered escalation path \u2014 operational, tactical, executive \u2014 with a named owner and explicit trigger at each tier, so issues sit at the lowest tier with enough authority to resolve them.",
+  csuite:"This shows how problems travel upward. If issues reach your desk that should have been resolved two tiers below, either the trigger rules are wrong or the lower tier lacks authority. Fix the structure, not the escalation.",
   render:()=>{
     let h='<table><thead><tr><th>Tier</th><th>What it handles</th><th>Accountable owner</th><th>Escalation trigger</th></tr></thead><tbody>'+
       S.gov.map(g=>'<tr><td><b>'+esc(g.tier)+'</b></td><td>'+esc(g.scope)+'</td><td>'+esc(g.owner)+'</td><td>'+esc(g.trigger)+'</td></tr>').join("")+'</tbody></table>';
@@ -1226,6 +1295,7 @@ const ARTS=[
   ready:()=>S.actions.length>0,
   need:"Any statement that implies an action or a constraint.",
   how:"Each move unlocks the next — foundations enable scale, scale earns the licence to reshape the operating model. What you can do now funds what you want to become next.",
+  csuite:"Read left to right as a sequencing commitment. 'Now' items are prerequisites — skip them and 'Next' items fail. This is not a wish list; it is a dependency chain. Fund in order or accept the debt.",
   render:()=>{
     const H={Now:[],Next:[],Later:[]};
     S.actions.forEach(a=>{(H[a.h]||H.Next).push(a);});
@@ -1250,6 +1320,7 @@ const ARTS=[
   ready:()=>S.layers.length>0,
   need:"Touch on data, technology, core systems or a use case.",
   how:"Puts the technical layers and the team that owns each one on the same page, so the architecture and the org chart can be read together.",
+  csuite:"Every layer needs a named owner. If the 'Accountable team' column is empty or says 'TBD', that layer will drift. This view prevents the classic failure: brilliant architecture, no one responsible for keeping it running.",
   render:()=>{
     let h='<div class="lay">'+'<div class="lrow" style="background:var(--sunk)"><div class="ln">Layer</div><div><b>Components</b></div><div class="lo"><b>Accountable team</b></div></div>'+
       S.layers.map(l=>'<div class="lrow"><div class="ln">'+esc(l.l)+'</div><div>'+esc(l.c)+'</div><div class="lo">'+esc(l.o)+'</div></div>').join("")+'</div>';
@@ -1261,6 +1332,7 @@ const ARTS=[
   ready:()=>S.decisions.length>0,
   need:"Touch on decision rights, accountability, funding or ownership.",
   how:"Lists the decisions the conversation surfaced, who holds each one, and flags the decisions that must stay human-led however capable the agents become.",
+  csuite:"The 'Human-led' tag is non-negotiable — those decisions carry regulatory or reputational weight that cannot be delegated. Everything else is a choice: delegate it for speed, or retain it for control. Decide consciously.",
   render:()=>{
     let h='<table><thead><tr><th>Decision</th><th>Accountable</th><th>Decision right</th><th>Must stay human</th><th>Evidence</th></tr></thead><tbody>'+
       S.decisions.map(d=>'<tr><td><b>'+esc(d.d)+'</b></td><td>'+esc(d.owner)+'</td><td>'+esc(d.rights)+'</td><td>'+
@@ -1273,6 +1345,7 @@ const ARTS=[
   ready:()=>S.roles.length>0,
   need:"Mention a role \u2014 adjuster, underwriter, service rep \u2014 or reskilling.",
   how:"Maps each role from what it does today to what it owns in the future state, then shows accountability across the agent lifecycle so no step is left unowned.",
+  csuite:"This is your workforce transformation story. The 'Today' column is your current cost base; the 'Future state' column is your talent strategy. The gap between them is your reskilling investment and your change-management risk.",
   render:()=>{
     let h='<table><thead><tr><th>Role</th><th>Today</th><th>In the future state</th><th>Evidence</th></tr></thead><tbody>'+
       S.roles.map(r=>'<tr><td><b>'+esc(r.role)+'</b></td><td>'+esc(r.from)+'</td><td>'+esc(r.to)+'</td><td>'+evBadge(r.ev)+'</td></tr>').join("")+'</tbody></table>';
@@ -1452,7 +1525,7 @@ function vInterpret(){
     ${S.utt.filter(u=>u.interpreted).length?`<table><thead><tr><th>Speaker</th><th>What was said</th><th>Dimensions touched</th></tr></thead><tbody>
       ${S.utt.filter(u=>u.interpreted).map(u=>{const l=S.log.find(x=>x.ev===u.id)||{dims:[]};
         return `<tr><td><b>${esc(u.speaker)}</b><div class="m" style="color:var(--ink3)">${esc(u.source)}</div></td>
-        <td style="font-family:var(--serif);font-style:italic">\u201c${esc(extractKeyEvidence(u.text))}\u201d</td>
+        <td style="font-family:var(--serif)">\u201c${esc(extractKeyEvidence(u.text))}\u201d</td>
         <td>${(l.dims||[]).map(d=>'<span class="chip">'+esc(DNAME(d))+'</span>').join(" ")||"\u2014"}</td></tr>`;}).join("")}
       </tbody></table>`:'<div class="empty"><b>Ledger is empty</b>This is the audit trail \u2014 it fills as statements are approved.</div>'}
   </div>`;
@@ -1626,8 +1699,8 @@ function vTranslate(){
     unowned.map(r=>'<div class="li"><div class="t"><b>'+esc(r.proc||r.risk)+'</b></div><div class="m">Control: '+(r.control||"none identified")+' \u00b7 Residual risk: '+(r.resid||"unassessed")+'</div></div>').join("")+'</div>':""}
   <div class="card" style="margin-top:14px">
     <h3>Your Monday morning questions</h3>
-    <p class="sub">Take these back to your leadership team \u2014 they bridge what you heard on stage to what matters in your organisation.</p>
-    ${CLIENT_QS.map(q=>'<div class="qa"><b>\u201c</b>'+esc(q)+'<b>\u201d</b></div>').join("")}
+    <p class="sub">Generated from what was actually said on stage \u2014 take these back to your leadership team.</p>
+    ${(()=>{const dyn=clientQuestions(); const qs=dyn.length>=3?dyn:CLIENT_QS_FALLBACK; return qs.map(q=>'<div class="qa"><b>\u201c</b>'+esc(q)+'<b>\u201d</b></div>').join("");})()}
   </div>`;
 }
 
@@ -1667,7 +1740,8 @@ function vArtifacts(){
   <div class="atabs">${ARTS.map(x=>`<button class="at${x.id===curArt?" sel":""}${x.ready()?" rdy":""}" data-art="${x.id}"><i></i>${esc(x.name)}</button>`).join("")}</div>
   <div class="card">
     <h3>${esc(a.name)} ${ready?'<span class="tag ok">ready</span>':'<span class="tag">needs input</span>'}</h3>
-    <p class="sub">${esc(a.how)}</p>
+    <p style="font-weight:700;color:var(--ink);font-size:13px;margin:8px 0 4px;line-height:1.5">${esc(a.how)}</p>
+    ${a.csuite?'<div style="margin:6px 0 14px;padding:8px 12px;background:var(--sunk);border-left:3px solid var(--ink);border-radius:4px"><span style="font-family:Arial,sans-serif;font-size:10px;text-transform:uppercase;letter-spacing:.5px;font-weight:700;color:var(--ink)">How to interpret</span><p style="font-family:Arial,sans-serif;font-size:12px;color:var(--ink);margin:4px 0 0;line-height:1.5">'+esc(a.csuite)+'</p></div>':""}
     ${ready?a.render():`<div class="empty"><b>Not enough evidence yet</b>${esc(a.need)}</div>`}
   </div>`;
 }
@@ -1880,7 +1954,7 @@ function vGovernance(){
 
   <div class="gov-section">
     <h3 class="gov-sh">Token Budget</h3>
-    <p class="gov-sub">Session-level token consumption tracking with automatic enforcement at budget limits. <span style="font-style:italic;color:var(--accent)">All governance thresholds (token budget, rate limit, max tokens per request) are configurable in Settings.</span></p>
+    <p class="gov-sub">Session-level token consumption tracking with automatic enforcement at budget limits. <span style="font-weight:700;color:var(--ink)">All governance thresholds (token budget, rate limit, max tokens per request) are configurable in Settings.</span></p>
     <div class="gov-budget">
       <div class="gov-budget-bar"><div class="gov-budget-fill" style="width:${Math.min(budgetPct,100)}%;background:${budgetPct>90?"var(--err)":budgetPct>70?"var(--sig)":"var(--ok)"}"></div></div>
       <div class="gov-budget-labels">

@@ -323,7 +323,42 @@ async def governance_status():
     }
 
 
-# --- Transcribe (Whisper proxy — unchanged) ---
+# --- Whisper hallucination detection ---
+_HALLUCINATION_PHRASES = {
+    "thank you", "thanks for watching", "subscribe", "you", "bye",
+    "thank you for watching", "please subscribe", "see you next time",
+    "thanks for listening", "like and subscribe",
+}
+
+
+def _is_hallucination(text: str) -> bool:
+    if not text:
+        return False
+    lower = text.lower().translate(str.maketrans("", "", ".,!?;:'\"")).strip()
+    words = lower.split()
+    if not words:
+        return False
+    # Single word repeated
+    if len(words) >= 3 and len(set(words)) == 1:
+        return True
+    # Two-word phrase repeated
+    if len(words) >= 4 and len(words) % 2 == 0:
+        pair = f"{words[0]} {words[1]}"
+        if all(f"{words[i]} {words[i+1]}" == pair for i in range(0, len(words), 2)):
+            return True
+    # Known hallucination phrases
+    if lower in _HALLUCINATION_PHRASES:
+        return True
+    # High repetition ratio (>60% same word)
+    if len(words) >= 4:
+        from collections import Counter
+        freq = Counter(words)
+        if freq.most_common(1)[0][1] / len(words) > 0.6:
+            return True
+    return False
+
+
+# --- Transcribe (Whisper proxy with hallucination filtering) ---
 @app.post("/api/transcribe")
 async def transcribe(request: Request):
     if not OPENAI_API_KEY:
@@ -369,6 +404,12 @@ async def transcribe(request: Request):
 
         result = resp.json()
         text = (result.get("text") or "").strip()
+
+        # Filter Whisper hallucinations on silent audio
+        if _is_hallucination(text):
+            logger.info(f"[Whisper] Filtered hallucination: {text[:60]}")
+            return {"text": "", "engine": "whisper", "filtered": "hallucination"}
+
         if text:
             logger.info(f"Whisper transcribed: {text[:80]}")
         return {"text": text, "engine": "whisper"}
